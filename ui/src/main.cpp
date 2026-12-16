@@ -217,33 +217,50 @@ int main(int argc, char* argv[]) {
     }
 
     const QList<QScreen*> screens = QGuiApplication::screens();
-    std::vector<std::unique_ptr<QObject>> overlayWindows;
+    std::vector<QObject*> overlayWindows;
     overlayWindows.reserve(static_cast<size_t>(screens.size()));
     std::unique_ptr<QObject> editorWindow;
 
-    QObject::connect(&controller, &CaptureController::editorRequested, &app, [&]() {
-        for (auto& obj : overlayWindows) {
-            if (auto* w = qobject_cast<QQuickWindow*>(obj.get())) {
-                w->hide();
-                w->close();
-            }
-        }
-        overlayWindows.clear();
+    // Prevent Qt from quitting when overlay windows close during transition to EditorWindow
+    QGuiApplication::setQuitOnLastWindowClosed(false);
 
-        const QUrl editorUrl(QStringLiteral("qrc:/qt/qml/EammCapture/qml/EditorWindow.qml"));
-        QQmlComponent edComp(&qmlEngine, editorUrl);
-        if (edComp.isError()) {
-            for (const QQmlError& err : edComp.errors()) {
-                std::fprintf(stderr, "eamm-capture Editor QML error: %s\n", qPrintable(err.toString()));
+    QObject::connect(
+        &controller,
+        &CaptureController::editorRequested,
+        &app,
+        [&]() {
+            const QUrl editorUrl(QStringLiteral("qrc:/qt/qml/EammCapture/qml/EditorWindow.qml"));
+            QQmlComponent edComp(&qmlEngine, editorUrl);
+            if (edComp.isError()) {
+                for (const QQmlError& err : edComp.errors()) {
+                    std::fprintf(stderr, "eamm-capture Editor QML error: %s\n", qPrintable(err.toString()));
+                }
+                QCoreApplication::quit();
+                return;
             }
-            return;
-        }
-        editorWindow.reset(edComp.create());
-        if (auto* edWin = qobject_cast<QQuickWindow*>(editorWindow.get())) {
-            edWin->show();
-            edWin->requestActivate();
-        }
-    });
+
+            editorWindow.reset(edComp.create());
+            if (auto* edWin = qobject_cast<QQuickWindow*>(editorWindow.get())) {
+                QObject::connect(edWin, &QQuickWindow::closing, &app, []() {
+                    QCoreApplication::quit();
+                });
+                edWin->show();
+                edWin->requestActivate();
+            }
+
+            // Safely hide & schedule deletion of overlay windows after EditorWindow is visible
+            for (QObject* obj : overlayWindows) {
+                if (auto* w = qobject_cast<QQuickWindow*>(obj)) {
+                    w->hide();
+                }
+                if (obj) {
+                    obj->deleteLater();
+                }
+            }
+            overlayWindows.clear();
+        },
+        Qt::QueuedConnection
+    );
 
     for (QScreen* screen : screens) {
         const QRect geom = screen->geometry();
@@ -257,11 +274,11 @@ int main(int argc, char* argv[]) {
             {QStringLiteral("isPrimary"), screen == QGuiApplication::primaryScreen()},
         };
 
-        std::unique_ptr<QObject> obj(component.createWithInitialProperties(props));
+        QObject* obj = component.createWithInitialProperties(props);
         if (!obj) {
             continue;
         }
-        if (auto* win = qobject_cast<QQuickWindow*>(obj.get())) {
+        if (auto* win = qobject_cast<QQuickWindow*>(obj)) {
             win->setScreen(screen);
             win->setGeometry(geom);
             win->showFullScreen();
@@ -269,12 +286,16 @@ int main(int argc, char* argv[]) {
                 win->requestActivate();
             }
         }
-        overlayWindows.push_back(std::move(obj));
+        overlayWindows.push_back(obj);
     }
 
     if (overlayWindows.empty()) {
         return 1;
     }
 
-    return app.exec();
+    const int rc = app.exec();
+    for (QObject* obj : overlayWindows) {
+        delete obj;
+    }
+    return rc;
 }

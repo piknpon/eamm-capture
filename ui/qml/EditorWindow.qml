@@ -27,11 +27,13 @@ Window {
     color: Theme.bgBase
     title: "EAMM // CAPTURE — Editor 1:1"
 
-    property string activeTool: "arrow" // pen | arrow | box | highlight | redact | step | text
+    property string activeTool: "arrow" // crop | pen | arrow | box | highlight | redact | step | text
     property string activeColor: "#f38ba8"
     property real strokeWidth: 3.5
     property string exportFormat: "png" // png | webp | heic
     property bool polishPanelOpen: false
+    property string cropRatioId: "free" // free | 1:1 | 16:9 | 9:16 | 4:3 | 5:4 | 3:2
+    property real cropAspect: 0.0       // 0 = free, >0 = width/height in pixels
 
     // Polish local controls synced to Rust
     property bool polishEnabled: false
@@ -89,6 +91,74 @@ Window {
         const outNx = (nx * baseW + padPx) / Math.max(1, outW);
         const outNy = (ny * baseH + padPx) / Math.max(1, outH);
         return { x: ox + outNx * pw, y: oy + outNy * ph };
+    }
+
+    // Computes aspect-constrained crop rect in normalized [0..1] base coordinates
+    function computeCropNormRect(sx, sy, cx, cy) {
+        if (cropAspect <= 0.0) {
+            return {
+                x: Math.min(sx, cx),
+                y: Math.min(sy, cy),
+                w: Math.abs(cx - sx),
+                h: Math.abs(cy - sy)
+            };
+        }
+        const bw = Math.max(1, baseW);
+        const bh = Math.max(1, baseH);
+        const sxPx = sx * bw;
+        const syPx = sy * bh;
+        const dxPx = (cx - sx) * bw;
+        const dyPx = (cy - sy) * bh;
+        const dirX = dxPx >= 0 ? 1 : -1;
+        const dirY = dyPx >= 0 ? 1 : -1;
+        let wPx = Math.abs(dxPx);
+        let hPx = Math.abs(dyPx);
+
+        if (wPx / Math.max(1, hPx) > cropAspect) {
+            wPx = hPx * cropAspect;
+        } else {
+            hPx = wPx / cropAspect;
+        }
+
+        // Clamp within image bounds preserving aspect ratio
+        const maxW = dirX > 0 ? (bw - sxPx) : sxPx;
+        const maxH = dirY > 0 ? (bh - syPx) : syPx;
+        if (wPx > maxW) {
+            wPx = maxW;
+            hPx = wPx / cropAspect;
+        }
+        if (hPx > maxH) {
+            hPx = maxH;
+            wPx = hPx * cropAspect;
+        }
+
+        const x0 = dirX > 0 ? sxPx : (sxPx - wPx);
+        const y0 = dirY > 0 ? syPx : (syPx - hPx);
+        return {
+            x: Math.max(0.0, x0 / bw),
+            y: Math.max(0.0, y0 / bh),
+            w: Math.max(0.0, wPx / bw),
+            h: Math.max(0.0, hPx / bh)
+        };
+    }
+
+    // Applies the largest centered crop matching the selected aspect ratio in 1 click
+    function applyCenteredAspectCrop() {
+        if (cropAspect <= 0.0) return;
+        const bw = Math.max(1, baseW);
+        const bh = Math.max(1, baseH);
+        const imgRatio = bw / bh;
+        let wPx = bw;
+        let hPx = bh;
+        if (imgRatio > cropAspect) {
+            wPx = bh * cropAspect;
+        } else {
+            hPx = bw / cropAspect;
+        }
+        const nx = (bw - wPx) * 0.5 / bw;
+        const ny = (bh - hPx) * 0.5 / bh;
+        CaptureCtrl.editorCropNorm(nx, ny, wPx / bw, hPx / bh);
+        activeTool = "arrow";
     }
 
     function commitTextAnnotation() {
@@ -358,10 +428,70 @@ Window {
             }
         }
 
+        // 2B. CROP ASPECT RATIO SUB-BAR (visible only when Crop tool is active)
+        Rectangle {
+            id: cropBar
+            visible: ed.activeTool === "crop"
+            anchors.top: toolBar.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: visible ? 30 : 0
+            color: Theme.bgOverlay
+            border.width: visible ? Theme.borderWidth : 0
+            border.color: Theme.accentAlt
+
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+
+                Text {
+                    text: "PROPORCIÓN RECORTE:"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSizeTiny
+                    font.bold: true
+                    color: Theme.accentAlt
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+
+                Repeater {
+                    model: [
+                        { id: "free", label: "Libre", ratio: 0.0 },
+                        { id: "1:1",  label: "1:1",   ratio: 1.0 },
+                        { id: "16:9", label: "16:9",  ratio: 16.0 / 9.0 },
+                        { id: "9:16", label: "9:16",  ratio: 9.0 / 16.0 },
+                        { id: "4:3",  label: "4:3",   ratio: 4.0 / 3.0 },
+                        { id: "5:4",  label: "5:4",   ratio: 5.0 / 4.0 },
+                        { id: "3:2",  label: "3:2",   ratio: 3.0 / 2.0 }
+                    ]
+                    TuiButton {
+                        label: modelData.label
+                        active: ed.cropRatioId === modelData.id
+                        horizontalPadding: 7
+                        onClicked: {
+                            ed.cropRatioId = modelData.id;
+                            ed.cropAspect = modelData.ratio;
+                        }
+                    }
+                }
+
+                Rectangle { width: 1; height: 14; color: Theme.border; anchors.verticalCenter: parent.verticalCenter }
+
+                TuiButton {
+                    visible: ed.cropAspect > 0.0
+                    label: "Centrar " + ed.cropRatioId + " [↵]"
+                    icon: "󰩬"
+                    primary: true
+                    onClicked: ed.applyCenteredAspectCrop()
+                }
+            }
+        }
+
         // 3. MAIN WORKSPACE (Canvas + optional Polish Sidebar)
         Item {
             id: workspace
-            anchors.top: toolBar.bottom
+            anchors.top: cropBar.bottom
             anchors.bottom: statusLine.top
             anchors.left: parent.left
             anchors.right: parent.right
@@ -419,19 +549,34 @@ Window {
                             ctx.moveTo(p1.x, p1.y);
                             ctx.lineTo(p2.x, p2.y);
                             ctx.stroke();
-                        } else if (ed.activeTool === "box" || ed.activeTool === "highlight" || ed.activeTool === "redact" || ed.activeTool === "crop") {
+                        } else if (ed.activeTool === "crop") {
+                            const nr = ed.computeCropNormRect(ed.dragStartX, ed.dragStartY, ed.dragCurX, ed.dragCurY);
+                            const p1 = ed.baseNormToPreview(nr.x, nr.y);
+                            const p2 = ed.baseNormToPreview(nr.x + nr.w, nr.y + nr.h);
+                            const rx = p1.x;
+                            const ry = p1.y;
+                            const rw = p2.x - p1.x;
+                            const rh = p2.y - p1.y;
+                            ctx.strokeStyle = Theme.accentAlt;
+                            ctx.setLineDash([6, 4]);
+                            ctx.strokeRect(rx, ry, rw, rh);
+                            ctx.setLineDash([]);
+                            const pxW = Math.round(nr.w * ed.baseW);
+                            const pxH = Math.round(nr.h * ed.baseH);
+                            const tag = (ed.cropAspect > 0 ? (ed.cropRatioId + " · ") : "") + pxW + "×" + pxH;
+                            ctx.fillStyle = Theme.bgBase;
+                            ctx.fillRect(rx, Math.max(0, ry - 20), tag.length * 7 + 10, 18);
+                            ctx.fillStyle = Theme.fgPrimary;
+                            ctx.font = "10px monospace";
+                            ctx.fillText(tag, rx + 5, Math.max(13, ry - 7));
+                        } else if (ed.activeTool === "box" || ed.activeTool === "highlight" || ed.activeTool === "redact") {
                             const p1 = ed.baseNormToPreview(ed.dragStartX, ed.dragStartY);
                             const p2 = ed.baseNormToPreview(ed.dragCurX, ed.dragCurY);
                             const rx = Math.min(p1.x, p2.x);
                             const ry = Math.min(p1.y, p2.y);
                             const rw = Math.abs(p2.x - p1.x);
                             const rh = Math.abs(p2.y - p1.y);
-                            if (ed.activeTool === "crop") {
-                                ctx.strokeStyle = Theme.accentAlt;
-                                ctx.setLineDash([6, 4]);
-                                ctx.strokeRect(rx, ry, rw, rh);
-                                ctx.setLineDash([]);
-                            } else if (ed.activeTool === "highlight") {
+                            if (ed.activeTool === "highlight") {
                                 ctx.globalAlpha = 0.34;
                                 ctx.fillRect(rx, ry, rw, rh);
                                 ctx.globalAlpha = 1.0;
@@ -507,16 +652,18 @@ Window {
                                 color: ed.activeColor,
                                 stroke_width: ed.strokeWidth
                             }));
-                        } else if (ed.activeTool === "box" || ed.activeTool === "highlight" || ed.activeTool === "redact" || ed.activeTool === "crop") {
+                        } else if (ed.activeTool === "crop") {
+                            const nr = ed.computeCropNormRect(ed.dragStartX, ed.dragStartY, ed.dragCurX, ed.dragCurY);
+                            if (nr.w < 0.005 || nr.h < 0.005) return;
+                            CaptureCtrl.editorCropNorm(nr.x, nr.y, nr.w, nr.h);
+                            ed.activeTool = "arrow";
+                        } else if (ed.activeTool === "box" || ed.activeTool === "highlight" || ed.activeTool === "redact") {
                             const rx = Math.min(ed.dragStartX, ed.dragCurX);
                             const ry = Math.min(ed.dragStartY, ed.dragCurY);
                             const rw = Math.abs(ed.dragCurX - ed.dragStartX);
                             const rh = Math.abs(ed.dragCurY - ed.dragStartY);
                             if (rw < 0.005 || rh < 0.005) return;
-                            if (ed.activeTool === "crop") {
-                                CaptureCtrl.editorCropNorm(rx, ry, rw, rh);
-                                ed.activeTool = "arrow";
-                            } else if (ed.activeTool === "box") {
+                            if (ed.activeTool === "box") {
                                 CaptureCtrl.addAnnotationJson(JSON.stringify({
                                     kind: "box",
                                     rect: [rx, ry, rw, rh],
@@ -798,6 +945,9 @@ Window {
                 } else {
                     CaptureCtrl.editorSave(ed.exportFormat);
                 }
+                event.accepted = true;
+            } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && ed.activeTool === "crop" && ed.cropAspect > 0.0) {
+                ed.applyCenteredAspectCrop();
                 event.accepted = true;
             } else if (event.key === Qt.Key_C) {
                 ed.activeTool = "crop"; event.accepted = true;

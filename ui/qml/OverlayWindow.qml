@@ -27,7 +27,7 @@ Window {
     property real outputScale: 1.0
     property bool isPrimary: true
 
-    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.BypassWindowManagerHint
+    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     color: "#000000"
     title: "Eamm Capture — " + outputName
 
