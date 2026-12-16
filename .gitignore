@@ -1,0 +1,11 @@
+/target
+/build
+/result
+/result-*
+.direnv
+*.swp
+*.swo
+*~
+config.toml
+.env
+.env.*
