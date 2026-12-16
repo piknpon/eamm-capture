@@ -69,7 +69,11 @@ impl ThemePalette {
         let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
             return palette;
         };
-        let colors = json.get("colors").unwrap_or(&json);
+        let colors = json
+            .get("activePalette")
+            .or_else(|| json.get("palette"))
+            .or_else(|| json.get("colors"))
+            .unwrap_or(&json);
         let pick = |keys: &[&str], fallback: &str| -> String {
             for k in keys {
                 if let Some(s) = colors.get(*k).and_then(|v| v.as_str()) {
@@ -81,23 +85,39 @@ impl ThemePalette {
             fallback.to_string()
         };
 
-        palette.bg_base = pick(&["bgBase", "background", "surface"], &palette.bg_base);
-        palette.bg_surface = pick(&["bgSurface", "surfaceContainer"], &palette.bg_surface);
-        palette.bg_elevated = pick(&["bgElevated", "surfaceContainerHigh"], &palette.bg_elevated);
-        palette.bg_overlay = pick(&["bgOverlay", "surfaceContainerLowest"], &palette.bg_overlay);
+        palette.bg_base = pick(&["bg", "bgBase", "background", "surface"], &palette.bg_base);
+        palette.bg_surface = pick(
+            &["bgSurface", "bgCard", "surfaceContainer"],
+            &palette.bg_surface,
+        );
+        palette.bg_elevated = pick(
+            &["bgElevated", "surfaceContainerHigh"],
+            &palette.bg_elevated,
+        );
+        palette.bg_overlay = pick(
+            &["bgCard", "bg", "bgOverlay", "surfaceContainerLowest"],
+            &palette.bg_overlay,
+        );
         palette.border = pick(&["border", "outlineVariant"], &palette.border);
         palette.border_strong = pick(&["borderStrong", "outline"], &palette.border_strong);
-        palette.fg_primary = pick(&["fgPrimary", "foreground", "onSurface"], &palette.fg_primary);
-        palette.fg_secondary = pick(&["fgSecondary", "onSurfaceVariant"], &palette.fg_secondary);
+        palette.fg_primary = pick(&["fg", "fgPrimary", "foreground", "onSurface"], &palette.fg_primary);
+        palette.fg_secondary = pick(
+            &["fgSubtle", "fgSecondary", "onSurfaceVariant"],
+            &palette.fg_secondary,
+        );
         palette.fg_muted = pick(&["fgMuted", "outline"], &palette.fg_muted);
         palette.fg_on_accent = pick(&["fgOnAccent", "onPrimary"], &palette.fg_on_accent);
         palette.accent = pick(&["accent", "primary"], &palette.accent);
         palette.accent_alt = pick(&["accentAlt", "secondary", "tertiary"], &palette.accent_alt);
-        palette.success = pick(&["success", "green"], &palette.success);
+        palette.success = pick(&["accentAlt", "success", "green"], &palette.success);
         palette.warning = pick(&["warning", "yellow"], &palette.warning);
-        palette.danger = pick(&["danger", "error", "red"], &palette.danger);
+        palette.danger = pick(&["urgent", "danger", "error", "red"], &palette.danger);
 
-        if let Some(m) = json.get("mode").and_then(|v| v.as_str()) {
+        if let Some(m) = colors
+            .get("mode")
+            .or_else(|| json.get("mode"))
+            .and_then(|v| v.as_str())
+        {
             palette.mode = m.to_string();
         }
         palette

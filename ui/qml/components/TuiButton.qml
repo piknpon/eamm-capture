@@ -1,4 +1,5 @@
 import QtQuick
+import EammCapture
 
 Rectangle {
     id: btn

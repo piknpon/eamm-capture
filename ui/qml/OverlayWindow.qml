@@ -1,9 +1,23 @@
 import QtQuick
 import QtQuick.Window
+import EammCapture
 import "components"
 
 Window {
     id: win
+
+    Component.onCompleted: {
+        if (typeof CaptureCtrl !== "undefined" && CaptureCtrl) {
+            Theme.applyPalette(CaptureCtrl.theme);
+        }
+    }
+
+    Connections {
+        target: CaptureCtrl
+        function onThemeChanged() {
+            Theme.applyPalette(CaptureCtrl.theme);
+        }
+    }
 
     property string outputName: ""
     property int outputX: 0
